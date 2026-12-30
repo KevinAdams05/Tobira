@@ -1,0 +1,245 @@
+Subject: Build and run on Haiku-derived systems
+
+- no serial port support, which needs modem lines that the system does not define
+- struct dirent has no d_type
+- some socket error codes do not exist, and _IOR() is in sys/ioccom.h
+- mkdir() of an existing directory on a read-only volume fails with EROFS
+- aligned_alloc() refuses sizes that are not a multiple of the alignment
+- the timer thread keeps the default scheduling policy
+
+diff a/winpr/include/winpr/winsock.h b/winpr/include/winpr/winsock.h
+--- a/winpr/include/winpr/winsock.h
++++ b/winpr/include/winpr/winsock.h
+@@ -90,6 +90,11 @@
+ #include <netinet/tcp.h>
+ #include <net/if.h>
+ 
++#if defined(__HAIKU__)
++#include <sys/ioccom.h>
++#include <sys/select.h>
++#endif
++
+ #include <winpr/io.h>
+ #include <winpr/error.h>
+ 
+diff a/winpr/libwinpr/comm/CMakeLists.txt b/winpr/libwinpr/comm/CMakeLists.txt
+--- a/winpr/libwinpr/comm/CMakeLists.txt
++++ b/winpr/libwinpr/comm/CMakeLists.txt
+@@ -20,7 +20,7 @@
+ 
+ if(NOT WIN32)
+   set(${MODULE_PREFIX}_SRCS comm.c comm.h)
+-  if(NOT EMSCRIPTEN AND NOT APPLE)
++  if(NOT EMSCRIPTEN AND NOT APPLE AND NOT HAIKU)
+     winpr_definition_add(WINPR_HAVE_SERIAL_SUPPORT)
+     list(
+       APPEND
+diff a/winpr/libwinpr/path/shell.c b/winpr/libwinpr/path/shell.c
+--- a/winpr/libwinpr/path/shell.c
++++ b/winpr/libwinpr/path/shell.c
+@@ -590,7 +590,7 @@
+ 			*p = '\0';
+ 
+ 		if (mkdir(dup, 0777) != 0)
+-			if (errno != EEXIST)
++			if ((errno != EEXIST) && !winpr_PathFileExists(dup))
+ 			{
+ 				result = FALSE;
+ 				break;
+@@ -645,7 +645,7 @@
+ 			*p = '\0';
+ 
+ 		if (mkdir(dup, 0777) != 0)
+-			if (errno != EEXIST)
++			if ((errno != EEXIST) && !winpr_PathFileExists(dup))
+ 			{
+ 				result = FALSE;
+ 				break;
+diff a/winpr/libwinpr/synch/timer.c b/winpr/libwinpr/synch/timer.c
+--- a/winpr/libwinpr/synch/timer.c
++++ b/winpr/libwinpr/synch/timer.c
+@@ -873,7 +873,9 @@
+ 	pthread_attr_init(&(timerQueue->attr));
+ 	timerQueue->param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+ 	pthread_attr_setschedparam(&(timerQueue->attr), &(timerQueue->param));
++#if !defined(__HAIKU__)
+ 	pthread_attr_setschedpolicy(&(timerQueue->attr), SCHED_FIFO);
++#endif
+ 	pthread_create(&(timerQueue->thread), &(timerQueue->attr), TimerQueueThread, timerQueue);
+ 	return 0;
+ }
+diff a/winpr/libwinpr/sysinfo/sysinfo.c b/winpr/libwinpr/sysinfo/sysinfo.c
+--- a/winpr/libwinpr/sysinfo/sysinfo.c
++++ b/winpr/libwinpr/sysinfo/sysinfo.c
+@@ -48,7 +48,8 @@
+ #endif
+ 
+ #if !defined(_WIN32)
+-#if (defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)) || defined(__EMSCRIPTEN__)
++#if (defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)) || defined(__EMSCRIPTEN__) || \
++    defined(__HAIKU__)
+ #include <time.h>
+ #elif !defined(__APPLE__)
+ #include <sys/time.h>
+@@ -996,7 +997,8 @@
+ UINT64 winpr_GetTickCount64NS(void)
+ {
+ 	UINT64 ticks = 0;
+-#if (defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)) || defined(__EMSCRIPTEN__)
++#if (defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)) || defined(__EMSCRIPTEN__) || \
++    defined(__HAIKU__)
+ 	struct timespec ts = WINPR_C_ARRAY_INIT;
+ 
+ 	if (clock_gettime(CLOCK_ID, &ts) == 0)
+diff a/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c b/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
+--- a/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
++++ b/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
+@@ -31,6 +31,16 @@
+ #include <winpr/synch.h>
+ #include "timezone.h"
+ 
++#if defined(__HAIKU__)
++#include <sys/stat.h>
++#ifndef DT_UNKNOWN
++#define DT_UNKNOWN 0
++#define DT_DIR 4
++#define DT_REG 8
++#define DT_LNK 10
++#endif
++#endif
++
+ typedef struct
+ {
+ 	char* Iana;
+@@ -129,7 +139,20 @@
+ 		// NOLINTNEXTLINE(concurrency-mt-unsafe)
+ 		while ((dp = readdir(d)) != nullptr)
+ 		{
++#if defined(__HAIKU__)
++			unsigned char type = DT_UNKNOWN;
++			struct stat st = WINPR_C_ARRAY_INIT;
++			char* entry = topath(path, dp->d_name, nullptr);
++			if (entry && (lstat(entry, &st) == 0))
++				type = S_ISDIR(st.st_mode)   ? DT_DIR
++				       : S_ISLNK(st.st_mode) ? DT_LNK
++				       : S_ISREG(st.st_mode) ? DT_REG
++				                             : DT_UNKNOWN;
++			free(entry);
++			switch (type)
++#else
+ 			switch (dp->d_type)
++#endif
+ 			{
+ 				case DT_DIR:
+ 				{
+diff a/winpr/libwinpr/winsock/winsock.c b/winpr/libwinpr/winsock/winsock.c
+--- a/winpr/libwinpr/winsock/winsock.c
++++ b/winpr/libwinpr/winsock/winsock.c
+@@ -381,9 +381,11 @@
+ 			errno = EPROTONOSUPPORT;
+ 			break;
+ 
++#ifdef ESOCKTNOSUPPORT
+ 		case WSAESOCKTNOSUPPORT:
+ 			errno = ESOCKTNOSUPPORT;
+ 			break;
++#endif
+ 
+ 		case WSAEOPNOTSUPP:
+ 			errno = EOPNOTSUPP;
+@@ -441,9 +443,11 @@
+ 			errno = ESHUTDOWN;
+ 			break;
+ 
++#ifdef ETOOMANYREFS
+ 		case WSAETOOMANYREFS:
+ 			errno = ETOOMANYREFS;
+ 			break;
++#endif
+ 
+ 		case WSAETIMEDOUT:
+ 			errno = ETIMEDOUT;
+@@ -479,9 +483,11 @@
+ 			break;
+ #endif
+ 
++#ifdef EUSERS
+ 		case WSAEUSERS:
+ 			errno = EUSERS;
+ 			break;
++#endif
+ 
+ 		case WSAEDQUOT:
+ 			errno = EDQUOT;
+@@ -491,9 +497,11 @@
+ 			errno = ESTALE;
+ 			break;
+ 
++#ifdef EREMOTE
+ 		case WSAEREMOTE:
+ 			errno = EREMOTE;
+ 			break;
++#endif
+ 		default:
+ 			break;
+ 	}
+@@ -568,9 +576,11 @@
+ 			iError = WSAEPROTONOSUPPORT;
+ 			break;
+ 
++#ifdef ESOCKTNOSUPPORT
+ 		case ESOCKTNOSUPPORT:
+ 			iError = WSAESOCKTNOSUPPORT;
+ 			break;
++#endif
+ 
+ 		case EOPNOTSUPP:
+ 			iError = WSAEOPNOTSUPP;
+@@ -628,9 +638,11 @@
+ 			iError = WSAESHUTDOWN;
+ 			break;
+ 
++#ifdef ETOOMANYREFS
+ 		case ETOOMANYREFS:
+ 			iError = WSAETOOMANYREFS;
+ 			break;
++#endif
+ 
+ 		case ETIMEDOUT:
+ 			iError = WSAETIMEDOUT;
+@@ -666,9 +678,11 @@
+ 			break;
+ #endif
+ 
++#ifdef EUSERS
+ 		case EUSERS:
+ 			iError = WSAEUSERS;
+ 			break;
++#endif
+ 
+ 		case EDQUOT:
+ 			iError = WSAEDQUOT;
+@@ -678,9 +692,11 @@
+ 			iError = WSAESTALE;
+ 			break;
+ 
++#ifdef EREMOTE
+ 		case EREMOTE:
+ 			iError = WSAEREMOTE;
+ 			break;
++#endif
+ 			/* Special cases */
+ #if (EAGAIN != EWOULDBLOCK)
+ 
+--- a/winpr/libwinpr/crt/alignment.c
++++ b/winpr/libwinpr/crt/alignment.c
+@@ -125,7 +125,8 @@
+ 
+ 	alignsize = size + header;
+ 	/* malloc size + alignment to make sure we can align afterwards */
+-#if defined(_ISOC11_SOURCE)
++	/* Haiku fails if the size is not a multiple of the alignment, as C11 has it. */
++#if defined(_ISOC11_SOURCE) && !defined(__HAIKU__)
+ 	base = aligned_alloc(alignment, alignsize);
+ #elif defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 200112L) || (_XOPEN_SOURCE >= 600)
+ 	if (posix_memalign(&base, alignment, alignsize) != 0)

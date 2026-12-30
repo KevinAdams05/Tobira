@@ -1,0 +1,20 @@
+/*
+ * Copyright 2026 Kevin Adams
+ * SPDX-License-Identifier: MIT
+ */
+
+resource app_signature "application/x-vnd.Tobira";
+
+resource app_flags B_SINGLE_LAUNCH;
+
+resource app_version {
+	major  = VERSION_MAJOR,
+	middle = VERSION_MIDDLE,
+	minor  = VERSION_MINOR,
+	variety = B_APPV_FINAL,
+	internal = 0,
+	short_info = "Tobira",
+	long_info = "Remote desktop client for Windows computers"
+};
+
+#include "Icon.rdef"

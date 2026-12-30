@@ -1,0 +1,23 @@
+name			tobira@SUFFIX@
+version			@VERSION@
+architecture	@ARCH@
+summary			"Remote desktop client for Windows computers"
+description		"Remote desktop client for Windows computers."
+packager		"Kevin Adams"
+vendor			"Kevin Adams"
+licenses		{ "MIT" "Apache v2" }
+copyrights		{
+	"2026 Kevin Adams"
+	"2009-2026 The FreeRDP authors and contributors"
+}
+provides {
+	tobira@SUFFIX@ = @PROVIDES@
+	app:Tobira = @PROVIDES@
+}
+requires {
+	haiku@SUFFIX@
+	lib:libstdc++@SUFFIX@
+	lib:libssl@SUFFIX@
+	lib:libcrypto@SUFFIX@
+	lib:libz@SUFFIX@
+}
