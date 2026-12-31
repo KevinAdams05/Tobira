@@ -1,13 +1,15 @@
 # Tobira
 
-A remote desktop client for RenkuOS. It connects to Windows computers over RDP.
+A remote desktop client for RenkuOS.
 
-![A 4K desktop scaled down to a window](docs/images/tobira.png)
+Menu showing saved connections
+![A 4K desktop scaled down to a window](docs/images/screenshot1.png)
 
-*A 3840×2160 test desktop in a 1024-pixel window, in a virtual machine.*
+Tobira connecting to a RenkuOS machine (running RenkuRemoteDesktop, a separate server not included with Tobira)
+![A 4K desktop scaled down to a window](docs/images/screenshot2.png)
 
 **Status: early development (0.1.1).** Tobira has been tested against test servers and xrdp in virtual
-machines. Testing against Windows has only begun.
+machines. Basic testing against Windows, Linux, and RenkuOS clients has started.
 
 *Tobira* (扉) is Japanese for "door".
 
