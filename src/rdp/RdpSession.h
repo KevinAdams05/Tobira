@@ -17,6 +17,7 @@
 
 #include "Connection.h"
 #include "Scaler.h"
+#include "Transfer.h"
 
 class RdpClipboard;
 struct TobiraContext;
@@ -44,7 +45,8 @@ enum EndReason {
 	kEndedByServer,		// logged off, taken over by another client, and so on
 	kEndedLoginFailed,	// ask for the password again
 	kEndedCertificate,	// rejected here
-	kEndedError
+	kEndedError,
+	kEndedOldSecurity	// the server has only what Connection::allowOldSecurity allows
 };
 
 // Called from the session's threads, never with a lock of the session held.
@@ -68,16 +70,15 @@ public:
 
 	virtual	void			SessionText(const std::string& text) = 0;
 	// Files were copied on the remote computer. FetchFiles() gets them.
-	virtual	void			SessionFilesOffered(int count, uint64_t bytes,
-								bool sizeKnown) = 0;
+	virtual	void			SessionFilesOffered(const FileOffer& offer) = 0;
 	virtual	void			SessionFilesProgress(uint64_t done,
 								uint64_t total) = 0;
 	// With an error text, nothing was put into the folder that is still there.
 	virtual	void			SessionFilesDone(
 								const std::vector<std::string>& paths,
 								const std::string& error) = 0;
-	// Files copied here cannot be offered to the remote computer.
-	virtual	void			SessionFilesRefused(const std::string& error) = 0;
+	// Something that was copied here or there cannot be passed on.
+	virtual	void			SessionClipboardError(const std::string& error) = 0;
 };
 
 // One connection. It runs in a thread of its own; all calls return at once, except
@@ -108,7 +109,8 @@ public:
 			void			OfferText(const std::string& text);
 			void			OfferFiles(const std::vector<std::string>& paths);
 			void			OfferNothing();
-			void			FetchFiles(const std::string& folder);
+			// Ends with SessionFilesDone(). Fails if the offer is not the last one.
+			void			FetchFiles(uint32_t offer, const std::string& folder);
 			void			CancelFiles();
 
 private:

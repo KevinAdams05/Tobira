@@ -31,6 +31,8 @@
 
 static const int kResizeDelay = 300;
 	// ms; each resize makes Windows arrange all windows again
+static const uint32_t kMaxChannelMessage = 32 << 20;
+	// bytes; FreeRDP collects whole messages in memory, however long they are
 static const uint32_t kPointerFormat = PIXEL_FORMAT_BGRA32;
 
 
@@ -44,6 +46,7 @@ struct Pointer {
 struct TobiraContext {
 	rdpClientContext	client;
 	RdpSession*			session;
+	pReceiveChannelData	receiveChannelData;
 
 	static RdpSession* Session(rdpContext* context)
 	{
@@ -110,6 +113,11 @@ struct TobiraContext {
 		context->update->EndPaint = EndPaint;
 		context->update->DesktopResize = DesktopResize;
 		context->update->PlaySound = PlaySound;
+		TobiraContext* self = (TobiraContext*)context;
+		if (instance->ReceiveChannelData != ReceiveChannelData) {
+			self->receiveChannelData = instance->ReceiveChannelData;
+			instance->ReceiveChannelData = ReceiveChannelData;
+		}
 		Session(context)->fListener.SessionConnected(context->gdi->width,
 			context->gdi->height);
 		return TRUE;
@@ -125,6 +133,22 @@ struct TobiraContext {
 	}
 
 	// #pragma mark - channels
+
+	// Drops messages that are too long before any part of them is stored. Only the
+	// clipboard has long ones. Dynamic channels come in short pieces here.
+	static BOOL ReceiveChannelData(freerdp* instance, UINT16 channel,
+		const BYTE* data, size_t size, UINT32 flags, size_t total)
+	{
+		TobiraContext* self = (TobiraContext*)instance->context;
+		if (total <= kMaxChannelMessage)
+			return self->receiveChannelData(instance, channel, data, size, flags,
+				total);
+		if ((flags & CHANNEL_FLAG_FIRST) != 0 && self->session->fClipboard != NULL
+			&& channel == freerdp_channels_get_id_by_name(instance,
+				CLIPRDR_SVC_CHANNEL_NAME))
+			self->session->fClipboard->MessageDropped();
+		return TRUE;
+	}
 
 	static void ChannelConnected(void* data, const ChannelConnectedEventArgs* e)
 	{
@@ -358,6 +382,7 @@ Describe(uint32_t error, uint32_t info, EndReason& reason, std::string& text)
 			text = "A secure connection could not be made.";
 			return;
 		case FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED:
+			reason = kEndedOldSecurity;
 			text = "The computer does not accept a secure kind of login that "
 				"Tobira supports.";
 			return;
@@ -548,7 +573,7 @@ RdpSession::_Configure()
 		// The old RDP encryption does not show who the server is.
 		{ FreeRDP_NlaSecurity, true },
 		{ FreeRDP_TlsSecurity, true },
-		{ FreeRDP_RdpSecurity, false },
+		{ FreeRDP_RdpSecurity, fConnection.allowOldSecurity },
 		{ FreeRDP_NegotiateSecurityLayer, true },
 		{ FreeRDP_AutoLogonEnabled, true },
 		{ FreeRDP_IgnoreCertificate, false },
@@ -874,11 +899,11 @@ RdpSession::OfferNothing()
 
 
 void
-RdpSession::FetchFiles(const std::string& folder)
+RdpSession::FetchFiles(uint32_t offer, const std::string& folder)
 {
 	_Post([=, this] {
 		if (fClipboard != NULL)
-			fClipboard->FetchFiles(folder);
+			fClipboard->FetchFiles(offer, folder);
 	});
 }
 

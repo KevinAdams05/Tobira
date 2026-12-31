@@ -255,3 +255,30 @@ SizeText(uint64_t bytes)
 		kUnits[unit]);
 	return text;
 }
+
+
+bool
+FetchAllowance::Take(const FileOffer& offer)
+{
+	// Empty files and folders take space as well.
+	static const uint64_t kItemSize = 4096;
+	uint64_t left = kLimit - fUsed;
+	uint64_t items = (uint64_t)std::max(offer.items, 0) * kItemSize;
+	if (!offer.sizeKnown || items > left || offer.bytes > left - items)
+		return false;
+	fUsed += items + offer.bytes;
+	return true;
+}
+
+
+bool
+AddParentFolders(const std::string& path, std::set<std::string>& folders)
+{
+	size_t slash = path.size();
+	while (slash > 0 && (slash = path.rfind('/', slash - 1)) != std::string::npos) {
+		// If one is known, so are the ones that it is in.
+		if (!folders.insert(path.substr(0, slash)).second)
+			break;
+	}
+	return folders.size() <= kMaxFiles;
+}

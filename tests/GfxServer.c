@@ -275,10 +275,17 @@ main(int argc, char** argv)
 			(void)freerdp_settings_set_bool(server->settings,
 				FreeRDP_SupportGraphicsPipeline, on);
 	}
+	bool oldSecurity = false;
+	for (int i = 4; i < argc; i++)
+		oldSecurity |= strcmp(argv[i], "/sec:rdp") == 0;
 	server->ConfigPath = _strdup(argv[2]);
 	if (shadow_server_init(server) < 0
 		|| !freerdp_settings_set_bool(server->settings, FreeRDP_NlaSecurity, FALSE)
 		|| !freerdp_settings_set_bool(server->settings, FreeRDP_ExtSecurity, FALSE)
+		|| !freerdp_settings_set_bool(server->settings, FreeRDP_TlsSecurity,
+			!oldSecurity)
+		|| !freerdp_settings_set_bool(server->settings, FreeRDP_RdpSecurity,
+			oldSecurity)
 		|| shadow_server_start(server) < 0) {
 		fprintf(stderr, "cannot start\n");
 		return 1;

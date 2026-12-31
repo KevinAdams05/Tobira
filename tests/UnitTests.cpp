@@ -354,6 +354,43 @@ TestTransfer(const std::string& dir)
 	CHECK(!CollectFiles({ dir + "/gone" }, files, error) && files.empty()
 		&& !error.empty());
 
+	std::set<std::string> folders;
+	CHECK(AddParentFolders("a.txt", folders) && folders.empty());
+	CHECK(AddParentFolders("a/b/c.txt", folders)
+		&& folders == std::set<std::string>({ "a", "a/b" }));
+	CHECK(AddParentFolders("a/b/d.txt", folders) && folders.size() == 2);
+	CHECK(AddParentFolders("a/x/d.txt", folders) && folders.size() == 3);
+	CHECK(AddParentFolders("", folders) && folders.size() == 3);
+	bool fits = true;
+	for (size_t i = 0; i < 1000 && fits; i++) {
+		std::string name = std::to_string(i);
+		for (int j = 0; j < 62; j++)
+			name += "/a";
+		fits = AddParentFolders(name + "/f", folders);
+	}
+	CHECK(!fits && folders.size() < kMaxFiles + 100);
+
+	FetchAllowance allowance;
+	FileOffer offer;
+	offer.files = offer.items = 1;
+	offer.bytes = 20 << 20;
+	CHECK(!allowance.Take(offer));		// unknown size
+	offer.sizeKnown = true;
+	CHECK(allowance.Take(offer) && allowance.Take(offer));
+	CHECK(!allowance.Take(offer));		// 60 MB together
+	offer.bytes = 1000;
+	CHECK(allowance.Take(offer));
+	allowance.UserAgreed();
+	offer.bytes = FetchAllowance::kLimit;
+	CHECK(!allowance.Take(offer));
+	offer.bytes = UINT64_MAX;
+	CHECK(!allowance.Take(offer));
+	offer.bytes = 0;
+	offer.items = kMaxFiles;
+	CHECK(!allowance.Take(offer));		// empty files take space as well
+	offer.items = 10000;
+	CHECK(allowance.Take(offer) && !allowance.Take(offer));
+
 	CHECK(ToFileTime(0) == 116444736000000000ULL);
 	CHECK(FromFileTime(ToFileTime(1700000000)) == 1700000000);
 	CHECK(SizeText(1) == "1 byte" && SizeText(1536) == "1.5 KB"

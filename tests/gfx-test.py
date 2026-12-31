@@ -99,6 +99,40 @@ def run(folder, probe, server, options, limit):
                 process.wait()
 
 
+def old_security(folder, probe, server):
+    """A server without TLS is refused, unless the connection allows it."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    small = os.path.join(folder, "small.ppm")
+    Image.new("RGB", (800, 600), (10, 200, 30)).save(small)
+    results = []
+    with open(os.path.join(folder, "old.log"), "w") as output:
+        serving = subprocess.Popen([server, small, folder, str(port), "/sec:rdp"],
+                                   stdout=output, stderr=subprocess.STDOUT)
+    try:
+        time.sleep(1)
+        for allowed, wanted in ((False, "^ended 5 .*secure kind of login"), (True, "^painted")):
+            log = os.path.join(folder, f"old-{allowed}.log")
+            env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+            if allowed:
+                env["PROBE_OLD"] = "1"
+            client = subprocess.Popen(
+                [probe, folder, f"127.0.0.1:{port}", "user", "password", "800", "600", "fixed"],
+                stdin=subprocess.PIPE, stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env)
+            ok = wait_for(log, wanted, 15)
+            text = open(log, errors="replace").read()
+            ok = ok and (allowed or "connected" not in text)
+            client.kill()
+            client.wait()
+            results.append((f"old security, {'allowed' if allowed else 'not allowed'}", ok,
+                            text[-600:].strip()))
+    finally:
+        serving.kill()
+        serving.wait()
+    return results
+
+
 def main():
     probe, server = map(os.path.abspath, sys.argv[1:3])
     with tempfile.TemporaryDirectory() as folder:
@@ -110,8 +144,10 @@ def main():
             check=True, capture_output=True)
         picture(os.path.join(folder, "4k.ppm"))
         with ThreadPoolExecutor() as pool:
+            old = pool.submit(old_security, folder, probe, server)
             results = list(pool.map(
                 lambda mode: run(folder, probe, server, *mode), MODES))
+            results += old.result()
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
     failed = sum(not ok for _, ok, _ in results)

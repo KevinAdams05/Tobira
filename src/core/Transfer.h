@@ -6,6 +6,7 @@
 #define TRANSFER_H
 
 #include <stdint.h>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,9 +39,35 @@ static const size_t kMaxRemoteName = 259;	// UTF-16 units in a FILEDESCRIPTORW
 // stays inside the target folder. Empty if that is not possible.
 std::string SafeRelativePath(const std::string& name);
 
+// Adds all folders that a relative path is in. Returns false if there are too many.
+bool AddParentFolders(const std::string& path, std::set<std::string>& folders);
+
 uint64_t ToFileTime(int64_t unixSeconds);
 int64_t FromFileTime(uint64_t fileTime);
 
 std::string SizeText(uint64_t bytes);
+
+// Files that were copied on the other computer. The ID is never used twice, so that an
+// answer about one offer cannot start the download of another one.
+struct FileOffer {
+	uint32_t	id = 0;
+	int			files = 0;
+	int			items = 0;			// with all folders that they need
+	uint64_t	bytes = 0;
+	bool		sizeKnown = false;
+};
+
+// Decides which offers are fetched without a question. All of them count together until
+// the user agrees to one, so that many small ones cannot fill the disk.
+class FetchAllowance {
+public:
+	bool		Take(const FileOffer& offer);
+	void		UserAgreed() { fUsed = 0; }
+
+	static const uint64_t kLimit = 50 * 1024 * 1024;
+
+private:
+	uint64_t	fUsed = 0;
+};
 
 #endif

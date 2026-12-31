@@ -15,6 +15,7 @@
 #include "Connection.h"
 #include "Keys.h"
 #include "RdpSession.h"
+#include "Transfer.h"
 
 class BButton;
 class BGroupView;
@@ -55,13 +56,12 @@ private:
 	virtual	void			SessionEnded(EndReason reason,
 								const std::string& text);
 	virtual	void			SessionText(const std::string& text);
-	virtual	void			SessionFilesOffered(int count, uint64_t bytes,
-								bool sizeKnown);
+	virtual	void			SessionFilesOffered(const FileOffer& offer);
 	virtual	void			SessionFilesProgress(uint64_t done, uint64_t total);
 	virtual	void			SessionFilesDone(
 								const std::vector<std::string>& paths,
 								const std::string& error);
-	virtual	void			SessionFilesRefused(const std::string& error);
+	virtual	void			SessionClipboardError(const std::string& error);
 
 			status_t		_Send(BMessage& message);
 
@@ -73,6 +73,7 @@ private:
 			void			_Ended(EndReason reason, const char* text);
 			void			_SavePassword();
 			void			_ShowDialog(BWindow* dialog);
+			void			_AskForOldSecurity();
 			void			_AnswerCertificate(CertificateAnswer answer);
 
 			void			_SetInfo(const char* text, const char* button = NULL,
@@ -88,6 +89,7 @@ private:
 			void			_SyncLocks();
 
 			void			_ClipboardChanged();
+			void			_FilesOffered();
 			void			_FetchFiles();
 			void			_FilesDone(BMessage* message);
 
@@ -96,6 +98,8 @@ private:
 			std::unique_ptr<RdpSession> fSession;
 			std::string		fPassword;		// until it was saved
 			bool			fSaveLogin;
+			std::string		fRetryPassword;	// until it is connected
+			bool			fOldSecurityOnce;
 			BMessenger		fDialog;
 
 			BMenuBar*		fMenuBar;
@@ -122,7 +126,10 @@ private:
 			bool			fIgnoreKeys;	// until all of them are released
 
 			uint32			fOwnClipboard;
-			bool			fFilesOffered;
+			FileOffer		fOffer;			// the last one
+			bool			fFilesOffered;	// the user is being asked
+			bool			fOfferWaits;	// for the end of the current copy
+			FetchAllowance	fAllowance;
 			std::string		fIncoming;		// being filled
 
 			std::mutex		fCertificateLock;

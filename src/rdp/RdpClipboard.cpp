@@ -53,6 +53,7 @@ RdpClipboard::RdpClipboard(RdpSession& session, bool text, bool files)
 	fRequestAttempt(0),
 	fRequestTime(0),
 	fFileFormat(0),
+	fOffer(0),
 	fNextStream(1),
 	fNextRequest(1),
 	fLastProgress(0)
@@ -142,7 +143,7 @@ RdpClipboard::OfferFiles(const std::vector<std::string>& paths)
 	}
 	_Announce();
 	if (!ok)
-		fSession.fListener.SessionFilesRefused(error);
+		fSession.fListener.SessionClipboardError(error);
 }
 
 
@@ -467,6 +468,8 @@ RdpClipboard::_ContentsResponse(CliprdrClientContext* channel,
 		return CHANNEL_RC_OK;
 	bool ok = (response->common.msgFlags & CB_RESPONSE_OK) != 0;
 	std::vector<uint8_t> data;
+	if (response->cbRequested > kPartSize)
+		ok = false;		// never asked for
 	if (ok && response->requestedData != NULL) {
 		data.assign(response->requestedData,
 			response->requestedData + response->cbRequested);
@@ -523,9 +526,10 @@ RdpClipboard::_GotFileList(const std::vector<uint8_t>& data)
 	if (fDownload != NULL)
 		_EndDownload("Other files were copied on the remote computer.");
 
-	uint64_t total = 0;
-	int files = 0;
-	bool sizeKnown = true;
+	FileOffer offer;
+	offer.id = ++fOffer;
+	std::set<std::string> folders;
+	offer.sizeKnown = true;
 	fRemoteFiles.clear();
 	for (UINT32 i = 0; i < count; i++) {
 		const FILEDESCRIPTORW& entry = list[i];
@@ -547,25 +551,38 @@ RdpClipboard::_GotFileList(const std::vector<uint8_t>& data)
 		file.modified = (entry.dwFlags & FD_WRITESTIME) != 0
 			? FromFileTime((uint64_t)entry.ftLastWriteTime.dwHighDateTime << 32
 				| entry.ftLastWriteTime.dwLowDateTime) : 0;
+		// A name can need many folders that the list does not have.
+		if (!AddParentFolders(file.name, folders)
+			|| offer.files + folders.size() > kMaxFiles) {
+			free(list);
+			fRemoteFiles.clear();
+			fSession.fListener.SessionClipboardError(
+				"Too many files were copied on the remote computer.");
+			return;
+		}
+		if (!file.name.empty() && file.folder)
+			folders.insert(file.name);
 		if (!file.name.empty() && !file.folder) {
-			files++;
-			sizeKnown = sizeKnown && file.hasSize;
-			total = file.size > UINT64_MAX - total
-				? UINT64_MAX : total + file.size;
+			offer.files++;
+			offer.sizeKnown = offer.sizeKnown && file.hasSize;
+			offer.bytes = file.size > UINT64_MAX - offer.bytes
+				? UINT64_MAX : offer.bytes + file.size;
 		}
 		fRemoteFiles.push_back(file);
 	}
 	free(list);
-	fSession.fListener.SessionFilesOffered(files, total, sizeKnown);
+	offer.items = offer.files + folders.size();
+	fSession.fListener.SessionFilesOffered(offer);
 }
 
 
 void
-RdpClipboard::FetchFiles(const std::string& folder)
+RdpClipboard::FetchFiles(uint32_t offer, const std::string& folder)
 {
 	if (fDownload != NULL)
 		_EndDownload("Another copy was started.");
-	if (fRemoteFiles.empty()) {
+	// What the user agreed to may have been replaced since.
+	if (fRemoteFiles.empty() || offer != fOffer) {
 		fSession.fListener.SessionFilesDone({},
 			"The remote computer's clipboard has changed.");
 		return;
@@ -580,6 +597,20 @@ RdpClipboard::FetchFiles(const std::string& folder)
 	}
 	if (_CheckSpace())
 		_NextPart();
+}
+
+
+void
+RdpClipboard::MessageDropped()
+{
+	{
+		std::lock_guard<std::mutex> lock(fLock);
+		if (fRequested == 0)
+			return;
+		fRequested = 0;
+	}
+	fSession.fListener.SessionClipboardError(
+		"What was copied on the remote computer is too large to paste here.");
 }
 
 

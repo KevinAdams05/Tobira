@@ -69,6 +69,7 @@ ConnectionToMessage(const Connection& c, BMessage& message)
 	message.AddBool("full screen", c.fullScreen);
 	message.AddBool("share text", c.shareText);
 	message.AddBool("share files", c.shareFiles);
+	message.AddBool("allow old security", c.allowOldSecurity);
 	return message.AddInt32("keyboard layout", c.keyboardLayout);
 }
 
@@ -90,6 +91,8 @@ ConnectionFromMessage(const BMessage& message, Connection& c)
 	c.fullScreen = message.GetBool("full screen", defaults.fullScreen);
 	c.shareText = message.GetBool("share text", defaults.shareText);
 	c.shareFiles = message.GetBool("share files", defaults.shareFiles);
+	c.allowOldSecurity = message.GetBool("allow old security",
+		defaults.allowOldSecurity);
 	c.keyboardLayout = message.GetInt32("keyboard layout", 0);
 	c.Validate();
 	return c.host.empty() ? B_BAD_DATA : B_OK;

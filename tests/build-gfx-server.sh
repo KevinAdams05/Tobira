@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DEPS=${TOBIRA_DEPS:-${RENKU_BUILD:-/var/tmp/renkuos-build}/tobira-deps}
 SRC=$(ls -dt "$DEPS"/src/freerdp-*[0-9a-f] | head -1)
-OUT=$DEPS/host/gfx-server
+OUT=$DEPS/host/gfx-server-${SRC##*-}
 mkdir -p "$OUT" build/host
 cmake -S "$SRC" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
 	-DBUILD_TESTING=OFF -DWITH_SERVER=ON -DWITH_SHADOW=ON -DWITH_SHADOW_SUBSYSTEM=OFF \

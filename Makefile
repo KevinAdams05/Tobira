@@ -12,7 +12,7 @@
 
 APP := Tobira
 PKG := tobira
-VERSION := 0.1.0
+VERSION := 0.1.1
 REVISION := 1
 
 HOST := $(shell uname)

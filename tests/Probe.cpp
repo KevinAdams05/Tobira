@@ -7,8 +7,10 @@
 //
 //   probe SETTINGS_DIR HOST[:PORT] USER PASSWORD WIDTH HEIGHT [fixed]
 //
+//   PROBE_REJECT, PROBE_ONCE: the answer to certificates   PROBE_OLD: allow old security
+//
 //   key CODE 0|1        mouse X Y           button N 0|1 X Y     wheel V H
-//   text TEXT           files PATH...       fetch DIR            cancel
+//   text TEXT           files PATH...       fetch OFFER DIR      cancel
 //   resize W H SCALE    save FILE.ppm       locks C N S          quit
 
 #include <stdio.h>
@@ -99,9 +101,10 @@ public:
 			+ text.substr(0, text.find('\n')).substr(0, 60));
 	}
 
-	virtual void SessionFilesOffered(int count, uint64_t bytes, bool)
+	virtual void SessionFilesOffered(const FileOffer& offer)
 	{
-		Say("offered " + std::to_string(count) + " " + std::to_string(bytes));
+		Say("offered " + std::to_string(offer.files) + " "
+			+ std::to_string(offer.bytes) + " " + std::to_string(offer.id));
 	}
 
 	virtual void SessionFilesProgress(uint64_t done, uint64_t total)
@@ -115,7 +118,7 @@ public:
 		Say("files " + std::to_string(paths.size()) + " " + error);
 	}
 
-	virtual void SessionFilesRefused(const std::string& error)
+	virtual void SessionClipboardError(const std::string& error)
 	{
 		Say("refused " + error);
 	}
@@ -140,6 +143,7 @@ main(int argc, char** argv)
 		connection.width = width;
 		connection.height = height;
 	}
+	connection.allowOldSecurity = getenv("PROBE_OLD") != NULL;
 	Probe probe;
 	if (getenv("PROBE_REJECT") != NULL)
 		probe.answer = kRejectCertificate;
@@ -191,8 +195,8 @@ main(int argc, char** argv)
 			session.OfferFiles(paths);
 		} else if (command == "fetch") {
 			std::string folder;
-			words >> folder;
-			session.FetchFiles(folder);
+			words >> a >> folder;
+			session.FetchFiles(a, folder);
 		} else if (command == "cancel")
 			session.CancelFiles();
 		else if (command == "resize") {

@@ -30,6 +30,8 @@ struct Connection {
 
 	bool		shareText = true;
 	bool		shareFiles = true;
+	// The encryption from before TLS. It does not show who the server is.
+	bool		allowOldSecurity = false;
 	uint32_t	keyboardLayout = 0;	// a Windows layout, or 0 to follow the keymap
 
 	std::string	Title() const;

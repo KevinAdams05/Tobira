@@ -212,17 +212,38 @@ def main():
 
     with open(home + "/clipboard-files.txt", "w") as f:
         f.write(f"{source}/box\n{source}/umlaut-ä.txt\n")
-    m = c.expect("^offered (\\d+) (\\d+)")
+    m = c.expect("^offered (\\d+) (\\d+) (\\d+)")
     check("files from the server are offered, not fetched",
           m and m.group(1) == "3" and int(m.group(2)) == 5 * 1024 * 1024 + 1007, c.seen[-3:])
     target = os.path.join(top, "target")
     os.makedirs(target)
-    c.say("fetch " + target)
+    offer = int(m.group(3))
+    c.say(f"fetch {offer} {target}")
     check("files from the server", c.expect("^files 2 $", 20), c.seen[-3:])
     check("files from the server are identical", digest(target) == digest(source))
-    c.say("fetch " + target)
+    c.say(f"fetch {offer} {target}")
     check("existing files are not overwritten", c.expect("^files \\d+ .*cannot be created"),
           c.seen[-3:])
+    # The server replaces the list before the answer about the first one arrives.
+    with open(home + "/clipboard-files.txt", "w") as f:
+        f.write(f"{source}/box\n")
+    m = c.expect("^offered 2 \\d+ (\\d+)")
+    check("another copy is another offer", m and int(m.group(1)) != offer, c.seen[-3:])
+    swapped = os.path.join(top, "swapped")
+    os.makedirs(swapped)
+    c.say(f"fetch {offer} {swapped}")
+    check("files that replaced an offer are not fetched",
+          c.expect("^files 0 .*clipboard has changed") and not os.listdir(swapped), c.seen[-3:])
+
+    # The most that the server sends, which is a little over 32 MB in UTF-16.
+    os.remove(home + "/clipboard-files.txt")
+    with open(home + "/clipboard-local.txt", "w") as f:
+        f.write("x" * (16 << 20))
+    check("text that is too large is refused", c.expect("^refused .*too large", 15)
+          and not any(line.startswith("text 1677") for line in c.seen), [l[:80] for l in c.seen[-3:]])
+    with open(home + "/clipboard-local.txt", "w") as f:
+        f.write("after")
+    check("the clipboard works after that", c.expect("^text 5 \\d+ after"), c.seen[-3:])
     c.say("files /does/not/exist")
     check("a file that is gone is refused", c.expect("^refused .*cannot be read"), c.seen[-3:])
 

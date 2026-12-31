@@ -34,7 +34,9 @@ public:
 			void			OfferText(const std::string& text);
 			void			OfferFiles(const std::vector<std::string>& paths);
 			void			OfferNothing();
-			void			FetchFiles(const std::string& folder);
+			void			FetchFiles(uint32_t offer, const std::string& folder);
+			// The server sent a message that is too long.
+			void			MessageDropped();
 			void			CancelFiles();
 
 private:
@@ -112,6 +114,7 @@ private:
 
 			// Only used in the session's thread
 			std::vector<RemoteFile> fRemoteFiles;
+			uint32_t		fOffer;			// the ID of these files
 			std::unique_ptr<Download> fDownload;
 			uint32_t		fNextStream;
 			uint64_t		fNextRequest;

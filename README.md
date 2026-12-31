@@ -6,8 +6,8 @@ A remote desktop client for RenkuOS. It connects to Windows computers over RDP.
 
 *A 3840×2160 test desktop in a 1024-pixel window, in a virtual machine.*
 
-**Status: early development (0.1.0).** Tobira has been tested only against test servers in virtual
-machines, not yet against Windows.
+**Status: early development (0.1.1).** Tobira has been tested against test servers and xrdp in virtual
+machines. Testing against Windows has only begun.
 
 *Tobira* (扉) is Japanese for "door".
 
@@ -22,7 +22,8 @@ machines, not yet against Windows.
 - Works in a window or in full screen.
 - Warns about certificates that it does not know and about certificates that have changed.
 
-Tobira logs in with Network Level Authentication or with TLS.
+Tobira logs in with Network Level Authentication or with TLS. If a computer offers only the old RDP
+encryption, Tobira asks before it connects.
 
 It has no sound, printers, shared folders, Remote Desktop Gateway, multiple monitors, or H.264 video.
 
@@ -35,8 +36,23 @@ screen to show the menu.
 computer. The Keys menu sends combinations that RenkuOS keeps for itself, such as Ctrl+Alt+Delete.
 
 **Files:** copy files in Tracker and paste them on the remote computer, or the other way around. Files
-from the remote computer are fetched as soon as you copy them there. Tobira asks first if they are
-larger than 50 MB or their size is unknown. The fetched files are in the cache folder and are deleted after a day.
+from the remote computer are fetched as soon as you copy them there. Tobira asks first if their size is
+unknown or if they would bring the files fetched without asking to more than 50 MB. The fetched files are in the cache folder and are deleted after a day.
+
+## Old RDP encryption
+
+Some computers offer neither TLS nor Network Level Authentication. One example is xrdp on Linux when it
+cannot read its TLS key. The old encryption does not show which computer you reached, so somebody on the
+network could pretend to be it and read your password. Tobira warns you and connects only if you agree.
+To allow it for a saved connection, turn on "Allow the old RDP encryption" in its settings.
+
+It is better to fix the server. On Debian, Ubuntu, and Linux Mint, let xrdp read the key and restart it,
+which ends its open sessions:
+
+```sh
+sudo adduser xrdp ssl-cert
+sudo systemctl restart xrdp
+```
 
 ## Saved passwords
 

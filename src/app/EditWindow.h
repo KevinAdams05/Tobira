@@ -40,6 +40,7 @@ private:
 			BTextControl*	fUser;
 			BCheckBox*		fSavePassword;
 			BTextControl*	fPassword;
+			BCheckBox*		fOldSecurity;
 			BMenuField*		fSize;
 			BTextControl*	fWidth;
 			BTextControl*	fHeight;

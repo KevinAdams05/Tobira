@@ -4,10 +4,12 @@
  */
 #include "SessionWindow.h"
 
+#include <Alert.h>
 #include <Beep.h>
 #include <Button.h>
 #include <Clipboard.h>
 #include <GroupView.h>
+#include <Invoker.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
@@ -33,6 +35,7 @@ enum {
 	kMsgSaveUnlocked = 'svun',
 	kMsgCertificate = 'cert',
 	kMsgCertificateDone = 'crtd',
+	kMsgOldSecurity = 'olds',
 	kMsgConnected = 'cntd',
 	kMsgPainted = 'pntd',
 	kMsgPointer = 'pntr',
@@ -41,7 +44,7 @@ enum {
 	kMsgFilesOffered = 'fofr',
 	kMsgFilesProgress = 'fprg',
 	kMsgFilesDone = 'fdon',
-	kMsgFilesRefused = 'frfs',
+	kMsgClipboardError = 'frfs',
 	kMsgGetFiles = 'fget',
 	kMsgCancelFiles = 'fcnl',
 	kMsgHideInfo = 'hinf',
@@ -53,8 +56,6 @@ enum {
 	kMsgTopEdge = 'edge'
 };
 
-// Files up to this size are fetched when they are copied, so that Paste just works.
-static const uint64 kFetchAtOnce = 50 * 1024 * 1024;
 static const bigtime_t kInfoTime = 6000000;
 static const bigtime_t kTopEdgeDelay = 700000;
 static const uint32 kEnterKey = 0x47;
@@ -67,6 +68,7 @@ SessionWindow::SessionWindow(const Connection& connection)
 	fConnection(connection),
 	fState(kIdle),
 	fSaveLogin(false),
+	fOldSecurityOnce(false),
 	fInfoShown(false),
 	fScaleToFit(connection.matchWindow || connection.scaleToFit),
 	fFullScreen(false),
@@ -74,6 +76,7 @@ SessionWindow::SessionWindow(const Connection& connection)
 	fIgnoreKeys(false),
 	fOwnClipboard(0),
 	fFilesOffered(false),
+	fOfferWaits(false),
 	fCertificateAnswer(-1),
 	fClosing(false)
 {
@@ -135,6 +138,7 @@ SessionWindow::~SessionWindow()
 	be_clipboard->StopWatching(BMessenger(this));
 	_StopSession();
 	WipeString(fPassword);
+	WipeString(fRetryPassword);
 	// What is on the clipboard stays there until the next day.
 	if (!fIncoming.empty())
 		RemoveIncomingFolder(fIncoming);
@@ -283,12 +287,14 @@ SessionWindow::SessionText(const std::string& text)
 
 
 void
-SessionWindow::SessionFilesOffered(int count, uint64_t bytes, bool sizeKnown)
+SessionWindow::SessionFilesOffered(const FileOffer& offer)
 {
 	BMessage message(kMsgFilesOffered);
-	message.AddBool("size known", sizeKnown);
-	message.AddInt32("count", count);
-	message.AddUInt64("bytes", bytes);
+	message.AddUInt32("offer", offer.id);
+	message.AddInt32("files", offer.files);
+	message.AddInt32("items", offer.items);
+	message.AddUInt64("bytes", offer.bytes);
+	message.AddBool("size known", offer.sizeKnown);
 	_Send(message);
 }
 
@@ -316,9 +322,9 @@ SessionWindow::SessionFilesDone(const std::vector<std::string>& paths,
 
 
 void
-SessionWindow::SessionFilesRefused(const std::string& error)
+SessionWindow::SessionClipboardError(const std::string& error)
 {
-	BMessage message(kMsgFilesRefused);
+	BMessage message(kMsgClipboardError);
 	message.AddString("error", error.c_str());
 	_Send(message);
 }
@@ -340,6 +346,8 @@ void
 SessionWindow::_Begin()
 {
 	fState = kIdle;
+	// The user agreed to one connection. The network may be another one now.
+	fOldSecurityOnce = false;
 	_SetInfo(NULL);
 	fView->SetStatus("");
 	Vault& vault = my_app->Passwords();
@@ -380,6 +388,13 @@ SessionWindow::_Start(const std::string& password)
 	Connection connection = fConnection;
 	if (connection.keyboardLayout == 0)
 		connection.keyboardLayout = CurrentKeyboardLayout();
+	if (fOldSecurityOnce)
+		connection.allowOldSecurity = true;
+	// "password" may be this string.
+	if (&password != &fRetryPassword) {
+		WipeString(fRetryPassword);
+		fRetryPassword = password;
+	}
 	int width, height;
 	_DesktopSize(width, height);
 
@@ -392,6 +407,25 @@ SessionWindow::_Start(const std::string& password)
 	fSession.reset(new RdpSession(*this, SettingsFolder()));
 	if (!fSession->Start(connection, password, width, height))
 		_Ended(kEndedError, "The connection could not be started.");
+}
+
+
+// The password is not sent before this: the server did not get further than saying what
+// it supports.
+void
+SessionWindow::_AskForOldSecurity()
+{
+	BString text;
+	text.SetToFormat("“%s” offers only the old RDP encryption.\n\n"
+		"It does not show which computer this really is. Somebody on the network could "
+		"pretend to be it, and read your password and everything that you do.\n\n"
+		"Connect only if you trust the network.", fConnection.Address().c_str());
+	BAlert* alert = new BAlert("", text, "Cancel", "Connect anyway", NULL,
+		B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+	alert->SetShortcut(0, B_ESCAPE);
+	alert->SetDefaultButton(alert->ButtonAt(0));
+	fDialog = BMessenger(alert);
+	alert->Go(new BInvoker(new BMessage(kMsgOldSecurity), this));
 }
 
 
@@ -430,6 +464,7 @@ SessionWindow::_Ended(EndReason reason, const char* text)
 	_ReleaseKeys();
 	fState = kEnded;
 	fFilesOffered = false;
+	fOfferWaits = false;
 	if (!fIncoming.empty()) {
 		RemoveIncomingFolder(fIncoming);
 		fIncoming = "";
@@ -437,6 +472,14 @@ SessionWindow::_Ended(EndReason reason, const char* text)
 	if (fDialog.IsValid())
 		fDialog.SendMessage(B_QUIT_REQUESTED);
 
+	if (reason == kEndedOldSecurity && !fOldSecurityOnce
+		&& !fConnection.allowOldSecurity) {
+		_SetInfo(text, "Reconnect", kMsgBegin, "Close", B_QUIT_REQUESTED);
+		fView->SetStatus("Not connected");
+		_AskForOldSecurity();
+		return;
+	}
+	WipeString(fRetryPassword);
 	if (reason == kEndedLoginFailed) {
 		WipeString(fPassword);
 		fSaveLogin = false;
@@ -767,6 +810,31 @@ SessionWindow::_ClipboardChanged()
 }
 
 
+// Files that are not too large are fetched at once, so that Paste just works.
+void
+SessionWindow::_FilesOffered()
+{
+	if (!fIncoming.empty()) {
+		fOfferWaits = true;		// one at a time
+		return;
+	}
+	fOfferWaits = false;
+	if (fAllowance.Take(fOffer)) {
+		_FetchFiles();
+		return;
+	}
+	fFilesOffered = true;
+	BString text;
+	text.SetToFormat(fOffer.files == 1 ? "%d file (%s) was copied on the remote "
+		"computer." : "%d files (%s) were copied on the remote computer.",
+		fOffer.files, fOffer.sizeKnown ? SizeText(fOffer.bytes).c_str()
+			: "unknown size");
+	_SetInfo(text, "Get files", kMsgGetFiles, "Ignore", kMsgHideInfo);
+	// Another offer may arrive before the click does.
+	fInfoButton->Message()->AddUInt32("offer", fOffer.id);
+}
+
+
 void
 SessionWindow::_FetchFiles()
 {
@@ -776,7 +844,7 @@ SessionWindow::_FetchFiles()
 		_SetInfo("There is no place to store the files.", "OK", kMsgHideInfo);
 		return;
 	}
-	fSession->FetchFiles(fIncoming);
+	fSession->FetchFiles(fOffer.id, fIncoming);
 	_SetInfo("Copying files" B_UTF8_ELLIPSIS, "Cancel", kMsgCancelFiles);
 }
 
@@ -793,7 +861,9 @@ SessionWindow::_FilesDone(BMessage* message)
 	fIncoming = "";
 	if (!error.IsEmpty() || paths.empty()) {
 		RemoveIncomingFolder(folder);
-		if (error.IsEmpty())
+		if (fOfferWaits)
+			_FilesOffered();
+		else if (error.IsEmpty())
 			_SetInfo(NULL);
 		else
 			_SetInfo(error, "OK", kMsgHideInfo);
@@ -802,7 +872,11 @@ SessionWindow::_FilesDone(BMessage* message)
 	fOwnClipboard = SetClipboardFiles(paths);
 	// The files before these ones are not on the clipboard anymore, but Tracker may
 	// still be copying them. They are removed on the next day.
-	
+	if (fOfferWaits) {
+		_FilesOffered();
+		return;
+	}
+
 	BString text;
 	text.SetToFormat(paths.size() == 1 ? "%d item from the remote computer is ready "
 		"to paste in Tracker." : "%d items from the remote computer are ready to "
@@ -855,10 +929,12 @@ SessionWindow::MessageReceived(BMessage* message)
 			std::unique_lock<std::mutex> lock(fCertificateLock);
 			ServerCertificate certificate = fCertificate;
 			lock.unlock();
-			if (fState == kConnecting) {
+			// A server can also send a connected session to another one.
+			if (fState == kConnecting || fState == kConnected) {
 				_ShowDialog(new CertificateWindow(certificate, this,
 					BMessage(kMsgCertificateDone)));
-			}
+			} else
+				_AnswerCertificate(kRejectCertificate);
 			break;
 		}
 
@@ -867,10 +943,22 @@ SessionWindow::MessageReceived(BMessage* message)
 				kRejectCertificate));
 			break;
 
+		case kMsgOldSecurity:
+			if (fState != kEnded)
+				break;
+			if (message->GetInt32("which", 0) != 1) {
+				PostMessage(B_QUIT_REQUESTED);
+				break;
+			}
+			fOldSecurityOnce = true;
+			_Start(fRetryPassword);
+			break;
+
 		case kMsgConnected:
 			if (fState != kConnecting)
 				break;
 			fState = kConnected;
+			WipeString(fRetryPassword);
 			_SetInfo(NULL);
 			fView->SetSession(fSession.get());
 			_SyncLocks();
@@ -917,6 +1005,7 @@ SessionWindow::MessageReceived(BMessage* message)
 				fOwnClipboard = SetClipboardText(
 					std::string((const char*)text, size));
 			}
+			fOfferWaits = false;
 			if (fFilesOffered) {
 				fFilesOffered = false;
 				_SetInfo(NULL);
@@ -925,30 +1014,22 @@ SessionWindow::MessageReceived(BMessage* message)
 		}
 
 		case kMsgFilesOffered:
-		{
 			if (fState != kConnected)
 				break;
-			uint64 bytes = message->GetUInt64("bytes", 0);
-			int32 count = message->GetInt32("count", 0);
-			bool sizeKnown = message->GetBool("size known", false);
-			if (sizeKnown && bytes <= kFetchAtOnce && fIncoming.empty()) {
-				_FetchFiles();
-				break;
-			}
-			if (!fIncoming.empty())
-				break;		// one at a time
-			fFilesOffered = true;
-			BString text;
-			text.SetToFormat(count == 1 ? "%d file (%s) was copied on the remote "
-				"computer." : "%d files (%s) were copied on the remote computer.",
-				(int)count, sizeKnown ? SizeText(bytes).c_str() : "unknown size");
-			_SetInfo(text, "Get files", kMsgGetFiles, "Ignore", kMsgHideInfo);
+			fOffer.id = message->GetUInt32("offer", 0);
+			fOffer.files = message->GetInt32("files", 0);
+			fOffer.items = message->GetInt32("items", 0);
+			fOffer.bytes = message->GetUInt64("bytes", 0);
+			fOffer.sizeKnown = message->GetBool("size known", false);
+			_FilesOffered();
 			break;
-		}
 
 		case kMsgGetFiles:
-			if (fState == kConnected && fFilesOffered)
+			if (fState == kConnected && fFilesOffered
+				&& message->GetUInt32("offer", 0) == fOffer.id) {
+				fAllowance.UserAgreed();
 				_FetchFiles();
+			}
 			break;
 
 		case kMsgCancelFiles:
@@ -971,7 +1052,7 @@ SessionWindow::MessageReceived(BMessage* message)
 				_FilesDone(message);
 			break;
 
-		case kMsgFilesRefused:
+		case kMsgClipboardError:
 			if (fState == kConnected && fIncoming.empty())
 				_SetInfo(message->GetString("error", ""), "OK", kMsgHideInfo);
 			break;

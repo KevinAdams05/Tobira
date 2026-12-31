@@ -120,6 +120,11 @@ EditWindow::_ComputerTab()
 	fSavePassword = Box("savepassword", "Save the password", fHasPassword);
 	fPassword = Field("password", "Password:", "");
 	fPassword->TextView()->HideTyping(true);
+	fOldSecurity = Box("oldsecurity", "Allow the old RDP encryption (less secure)",
+		fOriginal.allowOldSecurity);
+	fOldSecurity->SetToolTip("For computers that offer neither TLS nor Network "
+		"Level Authentication. Tobira cannot check that it is talking to the right "
+		"computer then. Use it only on a network that you trust.");
 
 	BView* view = new BView("Computer", 0);
 	BLayoutBuilder::Group<>(view, B_VERTICAL)
@@ -130,6 +135,7 @@ EditWindow::_ComputerTab()
 			.AddTextControl(fUser, 0, 2, B_ALIGN_RIGHT)
 			.Add(fSavePassword, 1, 3)
 			.AddTextControl(fPassword, 0, 4, B_ALIGN_RIGHT)
+			.Add(fOldSecurity, 1, 5)
 		.End()
 		.AddGlue();
 	return view;
@@ -289,6 +295,7 @@ EditWindow::_Collect(Connection& c) const
 	c.scaleToFit = fScaleToFit->Value() == B_CONTROL_ON;
 	c.textScale = MarkedValue(fTextScale, "scale");
 	c.fullScreen = fFullScreen->Value() == B_CONTROL_ON;
+	c.allowOldSecurity = fOldSecurity->Value() == B_CONTROL_ON;
 	c.shareText = fShareText->Value() == B_CONTROL_ON;
 	c.shareFiles = fShareFiles->Value() == B_CONTROL_ON;
 	c.keyboardLayout = MarkedValue(fKeyboard, "layout");
