@@ -3,9 +3,6 @@
 A remote desktop client for RenkuOS.
 
 Menu showing saved connections
-![A 4K desktop scaled down to a window](docs/images/screenshot1.png)
-
-Tobira connecting to a RenkuOS machine (running RenkuRemoteDesktop, a separate server not included with Tobira)
 ![A 4K desktop scaled down to a window](docs/images/screenshot2.png)
 
 **Status: early development (0.1.1).** Tobira has been tested against test servers and xrdp in virtual
